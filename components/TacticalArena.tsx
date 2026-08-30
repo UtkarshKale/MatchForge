@@ -2,17 +2,18 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, Swords, Zap, Heart, Flame, Sparkles, CheckCircle2, AlertCircle, Award } from 'lucide-react';
+import { Shield, Swords, Zap, Heart, Flame, Sparkles, CheckCircle2, AlertCircle, Award, Eye, AlertOctagon } from 'lucide-react';
 import { MatchData, MoveAction, SessionPermission, ExecutionMode } from '@/types';
 
 interface TacticalArenaProps {
   match: MatchData;
   session: SessionPermission | null;
   executionMode: ExecutionMode;
-  onExecuteMove: (actionType: 0 | 1 | 2) => void;
+  onExecuteMove: (actionType: 0 | 1 | 2, targetMatchId?: number) => void;
   onFinalizeMatch: () => void;
   moveHistory: MoveAction[];
   isExecuting: boolean;
+  onInspectMove: (move: MoveAction) => void;
 }
 
 export const TacticalArena: React.FC<TacticalArenaProps> = ({
@@ -23,7 +24,9 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
   onFinalizeMatch,
   moveHistory,
   isExecuting,
+  onInspectMove,
 }) => {
+  const [targetMatchTargetId, setTargetMatchTargetId] = useState<number>(1042);
   const [damageEffect, setDamageEffect] = useState<{ target: 'A' | 'B'; val: string } | null>(null);
 
   const canExecute = session && !session.revoked && session.status === 'ACTIVE' && match.status === 'ACTIVE' && !isExecuting;
@@ -36,7 +39,7 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
     else if (type === 2) setDamageEffect({ target: 'B', val: '-30 HP' });
 
     setTimeout(() => setDamageEffect(null), 1200);
-    onExecuteMove(type);
+    onExecuteMove(type, targetMatchTargetId);
   };
 
   return (
@@ -46,41 +49,54 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
       transition={{ duration: 0.4, delay: 0.15 }}
       className="w-full glass-panel-mono p-6 rounded-2xl border border-zinc-800 shadow-2xl relative overflow-hidden mb-6"
     >
-      {/* Header */}
+      {/* Header & Match Lobby Selector */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-zinc-800">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-black font-mono text-white tracking-wider">TACTICAL ARENA</h2>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-zinc-900 text-zinc-200 border border-zinc-700">
-              MATCH #{match.matchId}
+              ACTIVE #{match.matchId}
             </span>
           </div>
           <p className="text-xs text-zinc-400 font-mono mt-0.5">High-Frequency Turn Combat via ERC-4337 Session Keys</p>
         </div>
 
-        {/* Status Badge */}
+        {/* Multi-Match Scope Switcher */}
         <div className="flex items-center gap-2 font-mono text-xs">
-          <span className="text-zinc-400">Match Status:</span>
-          <span
-            className={`px-3 py-1 rounded-full font-bold ${
-              match.status === 'ACTIVE'
-                ? 'bg-zinc-800 text-white border border-zinc-600 shadow-mono-glow'
-                : 'bg-red-950/80 text-red-400 border border-red-800'
-            }`}
-          >
-            {match.status}
-          </span>
+          <span className="text-zinc-400">Target Scope:</span>
+          <div className="flex items-center gap-1.5 p-1 bg-zinc-950 border border-zinc-800 rounded-xl">
+            <button
+              onClick={() => setTargetMatchTargetId(1042)}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                targetMatchTargetId === 1042
+                  ? 'bg-white text-black shadow-mono-glow'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Match #1042 (Authorized)
+            </button>
+            <button
+              onClick={() => setTargetMatchTargetId(1043)}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                targetMatchTargetId === 1043
+                  ? 'bg-red-950/80 text-red-400 border border-red-800'
+                  : 'text-zinc-500 hover:text-red-400'
+              }`}
+            >
+              <AlertOctagon className="w-3 h-3" />
+              <span>Match #1043 (Unauthorized)</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Combatants Arena View */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 my-8 relative">
-        {/* VS Divider */}
         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 hidden md:flex items-center justify-center w-12 h-12 rounded-full bg-zinc-950 border-2 border-white shadow-mono-bright font-mono font-black text-white text-sm">
           VS
         </div>
 
-        {/* Player A (User Smart Account) */}
+        {/* Player A */}
         <motion.div
           animate={{ scale: damageEffect?.target === 'A' ? [1, 1.02, 1] : 1 }}
           className={`glass-card-mono p-5 rounded-2xl border transition-all ${
@@ -111,7 +127,6 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Health Bar */}
           <div className="space-y-1 mb-3">
             <div className="flex justify-between text-xs font-mono">
               <span className="flex items-center gap-1 text-zinc-300 font-bold">
@@ -128,7 +143,6 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </div>
           </div>
 
-          {/* Energy Bar */}
           <div className="space-y-1">
             <div className="flex justify-between text-xs font-mono">
               <span className="flex items-center gap-1 text-zinc-400 font-bold">
@@ -146,7 +160,7 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
           </div>
         </motion.div>
 
-        {/* Player B (Opponent) */}
+        {/* Player B */}
         <motion.div
           animate={{ scale: damageEffect?.target === 'B' ? [1, 1.02, 1] : 1 }}
           className={`glass-card-mono p-5 rounded-2xl border transition-all ${
@@ -177,7 +191,6 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </AnimatePresence>
           </div>
 
-          {/* Health Bar */}
           <div className="space-y-1 mb-3">
             <div className="flex justify-between text-xs font-mono">
               <span className="flex items-center gap-1 text-zinc-300 font-bold">
@@ -194,7 +207,6 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </div>
           </div>
 
-          {/* Energy Bar */}
           <div className="space-y-1">
             <div className="flex justify-between text-xs font-mono">
               <span className="flex items-center gap-1 text-zinc-400 font-bold">
@@ -229,7 +241,6 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {/* Attack Action */}
           <motion.button
             whileHover={{ scale: canExecute ? 1.03 : 1, translateY: -2 }}
             whileTap={{ scale: canExecute ? 0.97 : 1 }}
@@ -246,7 +257,6 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </div>
           </motion.button>
 
-          {/* Defend Action */}
           <motion.button
             whileHover={{ scale: canExecute ? 1.03 : 1, translateY: -2 }}
             whileTap={{ scale: canExecute ? 0.97 : 1 }}
@@ -263,7 +273,6 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </div>
           </motion.button>
 
-          {/* Special Action */}
           <motion.button
             whileHover={{ scale: canExecute && match.playerAEnergy >= 3 ? 1.03 : 1, translateY: -2 }}
             whileTap={{ scale: canExecute && match.playerAEnergy >= 3 ? 0.97 : 1 }}
@@ -293,11 +302,11 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
         ) : null}
       </div>
 
-      {/* Match Settlement & History */}
+      {/* Match Settlement & UserOp Inspector History */}
       <div className="mt-6 pt-4 border-t border-zinc-800">
         <div className="flex items-center justify-between mb-3">
           <h4 className="text-xs font-mono font-bold text-zinc-300 uppercase tracking-wider">
-            Live Action Log (ERC-4337 UserOps)
+            Live Action Log (Click move to inspect UserOp)
           </h4>
 
           {match.status === 'ACTIVE' && moveHistory.length >= 2 && (
@@ -322,13 +331,17 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
                 key={move.id}
-                className="p-2.5 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-between text-xs font-mono"
+                onClick={() => onInspectMove(move)}
+                className="p-2.5 rounded-lg bg-zinc-950 hover:bg-zinc-900 border border-zinc-800 flex items-center justify-between text-xs font-mono cursor-pointer transition-colors group"
               >
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
                   <span className="text-white font-bold">{move.actionName}</span>
                   <span className="text-zinc-600">•</span>
-                  <span className="text-zinc-400">UserOp: {move.userOpHash.slice(0, 10)}...</span>
+                  <span className="text-zinc-400 group-hover:text-white transition-colors flex items-center gap-1">
+                    <span>UserOp: {move.userOpHash.slice(0, 10)}...</span>
+                    <Eye className="w-3 h-3" />
+                  </span>
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="text-[10px] text-zinc-300 bg-zinc-900 px-2 py-0.5 rounded border border-zinc-700">

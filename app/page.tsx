@@ -11,6 +11,7 @@ import { LatencyComparisonSimulator } from '@/components/LatencyComparisonSimula
 import { TacticalArena } from '@/components/TacticalArena';
 import { SessionSecurityPanel } from '@/components/SessionSecurityPanel';
 import { TechnicalDetailsModal } from '@/components/TechnicalDetailsModal';
+import { UserOpDecoderModal } from '@/components/UserOpDecoderModal';
 import { MatchData, SessionPermission, MoveAction, SecurityEvent, ExecutionMode } from '@/types';
 import { getSmartAccountAddress, buildUserOperation, getUserOpHash } from '@/lib/account/smartAccount';
 import { createMatchSession, signSessionAction, PERFORM_MOVE_SELECTOR } from '@/lib/session/sessionManager';
@@ -44,6 +45,7 @@ export default function Home() {
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
   
   const [isTechDetailsOpen, setIsTechDetailsOpen] = useState<boolean>(false);
+  const [selectedMoveForInspection, setSelectedMoveForInspection] = useState<MoveAction | null>(null);
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
 
   useEffect(() => {
@@ -53,12 +55,12 @@ export default function Home() {
     }
   }, [ownerAddress]);
 
-  const handleCreateSession = () => {
+  const handleCreateSession = (maxActions: number = 50, durationMinutes: number = 10) => {
     const newSession = createMatchSession(
       match.matchId,
       DEFAULT_CONTRACT_ADDRESSES.matchArena,
-      50,
-      10
+      maxActions,
+      durationMinutes
     );
     setSession(newSession);
     sentinelEngine.clearEvents();
@@ -79,7 +81,7 @@ export default function Home() {
     soundFx.playRevoke();
   };
 
-  const handleExecuteMove = async (actionType: 0 | 1 | 2) => {
+  const handleExecuteMove = async (actionType: 0 | 1 | 2, targetMatchId: number = 1042) => {
     if (!session || session.revoked || session.status !== 'ACTIVE') return;
 
     setIsExecuting(true);
@@ -88,14 +90,16 @@ export default function Home() {
     else if (actionType === 1) soundFx.playDefend();
     else if (actionType === 2) soundFx.playSpecial();
 
+    // Evaluate through Sentinel Engine (evaluates match scope, velocity, selectors)
     const evalRes = sentinelEngine.evaluateAction(
       session,
-      match.matchId,
+      targetMatchId,
       DEFAULT_CONTRACT_ADDRESSES.matchArena,
       PERFORM_MOVE_SELECTOR
     );
 
     if (!evalRes.allowed) {
+      setSecurityEvents([...sentinelEngine.getEvents()]);
       handleRevokeSession();
       setIsExecuting(false);
       return;
@@ -142,7 +146,7 @@ export default function Home() {
     const moveActionName = actionType === 0 ? 'ATTACK' : actionType === 1 ? 'DEFEND' : 'SPECIAL';
     const newMove: MoveAction = {
       id: `MOVE_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      matchId: match.matchId,
+      matchId: targetMatchId,
       player: smartAccountAddress,
       actionType,
       actionName: moveActionName,
@@ -258,6 +262,7 @@ export default function Home() {
                 onFinalizeMatch={handleFinalizeMatch}
                 moveHistory={moveHistory}
                 isExecuting={isExecuting}
+                onInspectMove={(m) => setSelectedMoveForInspection(m)}
               />
 
               <LatencyComparisonSimulator moveHistory={moveHistory} />
@@ -278,6 +283,12 @@ export default function Home() {
       <TechnicalDetailsModal
         isOpen={isTechDetailsOpen}
         onClose={() => setIsTechDetailsOpen(false)}
+      />
+
+      <UserOpDecoderModal
+        move={selectedMoveForInspection}
+        isOpen={!!selectedMoveForInspection}
+        onClose={() => setSelectedMoveForInspection(null)}
       />
 
       <footer className="glass-panel-mono border-t border-zinc-800 py-4 px-4 text-center text-xs font-mono text-zinc-500">
