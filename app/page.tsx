@@ -8,6 +8,10 @@ import { AccountHub } from '@/components/AccountHub';
 import { SessionConfigurator } from '@/components/SessionConfigurator';
 import { PermissionScopeVisualizer } from '@/components/PermissionScopeVisualizer';
 import { LatencyComparisonSimulator } from '@/components/LatencyComparisonSimulator';
+import { PaymasterGauge } from '@/components/PaymasterGauge';
+import { SessionLifecycleTimeline } from '@/components/SessionLifecycleTimeline';
+import { CombatReplayTheater } from '@/components/CombatReplayTheater';
+import { VictorySettlementModal } from '@/components/VictorySettlementModal';
 import { TacticalArena } from '@/components/TacticalArena';
 import { SessionSecurityPanel } from '@/components/SessionSecurityPanel';
 import { TechnicalDetailsModal } from '@/components/TechnicalDetailsModal';
@@ -46,6 +50,7 @@ export default function Home() {
   
   const [isTechDetailsOpen, setIsTechDetailsOpen] = useState<boolean>(false);
   const [selectedMoveForInspection, setSelectedMoveForInspection] = useState<MoveAction | null>(null);
+  const [isVictoryModalOpen, setIsVictoryModalOpen] = useState<boolean>(false);
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
 
   useEffect(() => {
@@ -90,7 +95,6 @@ export default function Home() {
     else if (actionType === 1) soundFx.playDefend();
     else if (actionType === 2) soundFx.playSpecial();
 
-    // Evaluate through Sentinel Engine (evaluates match scope, velocity, selectors)
     const evalRes = sentinelEngine.evaluateAction(
       session,
       targetMatchId,
@@ -136,6 +140,10 @@ export default function Home() {
       status: isMatchOver ? 'FINALIZED' : 'ACTIVE',
       winner: isMatchOver ? (newPlayerAHealth > 0 ? prev.playerA : prev.playerB) : prev.winner,
     }));
+
+    if (isMatchOver) {
+      setIsVictoryModalOpen(true);
+    }
 
     const updatedSession: SessionPermission = {
       ...session,
@@ -199,11 +207,7 @@ export default function Home() {
   };
 
   const handleFinalizeMatch = () => {
-    setMatch((prev) => ({
-      ...prev,
-      status: 'FINALIZED',
-      winner: prev.playerA,
-    }));
+    setIsVictoryModalOpen(true);
   };
 
   return (
@@ -242,12 +246,16 @@ export default function Home() {
                 setOwnerAddress={setOwnerAddress}
               />
 
+              <PaymasterGauge movesSponsoredCount={moveHistory.length} />
+
               <SessionConfigurator
                 session={session}
                 matchId={match.matchId}
                 onCreateSession={handleCreateSession}
                 onRevokeSession={handleRevokeSession}
               />
+
+              <SessionLifecycleTimeline session={session} />
 
               <PermissionScopeVisualizer
                 session={session}
@@ -264,6 +272,8 @@ export default function Home() {
                 isExecuting={isExecuting}
                 onInspectMove={(m) => setSelectedMoveForInspection(m)}
               />
+
+              <CombatReplayTheater moveHistory={moveHistory} />
 
               <LatencyComparisonSimulator moveHistory={moveHistory} />
 
@@ -289,6 +299,16 @@ export default function Home() {
         move={selectedMoveForInspection}
         isOpen={!!selectedMoveForInspection}
         onClose={() => setSelectedMoveForInspection(null)}
+      />
+
+      <VictorySettlementModal
+        match={match}
+        isOpen={isVictoryModalOpen}
+        onClose={() => setIsVictoryModalOpen(false)}
+        onConfirmBatchedSettlement={() => {
+          setMatch((prev) => ({ ...prev, status: 'FINALIZED', winner: prev.playerA }));
+          handleRevokeSession();
+        }}
       />
 
       <footer className="glass-panel-mono border-t border-zinc-800 py-4 px-4 text-center text-xs font-mono text-zinc-500">
