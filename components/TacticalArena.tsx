@@ -2,14 +2,16 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Shield, Swords, Zap, Heart, Flame, Sparkles, CheckCircle2, AlertCircle, Award, Eye, AlertOctagon, RotateCcw } from 'lucide-react';
+import { Shield, Swords, Zap, Heart, Flame, Sparkles, CheckCircle2, AlertCircle, Award, Eye, AlertOctagon, RotateCcw, ShieldCheck } from 'lucide-react';
 import { MatchData, MoveAction, SessionPermission, ExecutionMode } from '@/types';
 
 interface TacticalArenaProps {
   match: MatchData;
   session: SessionPermission | null;
   executionMode: ExecutionMode;
-  onExecuteMove: (actionType: 0 | 1 | 2, targetMatchId?: number) => void;
+  currentTurnOwner: 'PLAYER_A' | 'PLAYER_B';
+  isPlayerAShielded: boolean;
+  onExecuteMove: (actionType: 0 | 1 | 2, targetMatchId?: number, targetSelector?: string) => void;
   onFinalizeMatch: () => void;
   onResetMatch: () => void;
   moveHistory: MoveAction[];
@@ -21,6 +23,8 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
   match,
   session,
   executionMode,
+  currentTurnOwner,
+  isPlayerAShielded,
   onExecuteMove,
   onFinalizeMatch,
   onResetMatch,
@@ -28,21 +32,21 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
   isExecuting,
   onInspectMove,
 }) => {
-  const [targetMatchTargetId, setTargetMatchTargetId] = useState<number>(1042);
+  const [targetMatchTargetId, setTargetMatchTargetId] = useState<number>(match.matchId);
   const [damageEffect, setDamageEffect] = useState<{ target: 'A' | 'B'; val: string } | null>(null);
 
-  const canExecute = session && !session.revoked && session.status === 'ACTIVE' && match.status === 'ACTIVE' && !isExecuting;
+  const isPlayerTurn = currentTurnOwner === 'PLAYER_A';
+  const canExecute = session && !session.revoked && session.status === 'ACTIVE' && match.status === 'ACTIVE' && !isExecuting && isPlayerTurn;
 
   const handleMove = (type: 0 | 1 | 2) => {
     if (!canExecute) return;
 
     if (type === 0) setDamageEffect({ target: 'B', val: '-15 HP' });
     else if (type === 1) setDamageEffect({ target: 'A', val: '+10 HP' });
-    else if (type === 2) setDamageEffect({ target: 'B', val: '-30 HP' });
+    else if (type === 2) setDamageEffect({ target: 'B', val: '-35 HP' });
 
-    // Show Opponent Counter-Attack Damage on Player A after 600ms
     setTimeout(() => {
-      setDamageEffect({ target: 'A', val: '-15 HP' });
+      setDamageEffect({ target: 'A', val: isPlayerAShielded ? '-8 HP (Shielded)' : '-15 HP' });
       setTimeout(() => setDamageEffect(null), 800);
     }, 600);
 
@@ -56,51 +60,36 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
       transition={{ duration: 0.4, delay: 0.15 }}
       className="w-full glass-panel-mono p-6 rounded-2xl border border-zinc-800 shadow-2xl relative overflow-hidden mb-6"
     >
-      {/* Header & Match Lobby Selector */}
+      {/* Header & Turn Status */}
       <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-zinc-800">
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-black font-mono text-white tracking-wider">TACTICAL ARENA</h2>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-zinc-900 text-zinc-200 border border-zinc-700">
-              ACTIVE #{match.matchId}
+              MATCH #{match.matchId}
             </span>
           </div>
           <p className="text-xs text-zinc-400 font-mono mt-0.5">High-Frequency Turn Combat via ERC-4337 Session Keys</p>
         </div>
 
-        {/* Controls */}
+        {/* Turn Status Indicator */}
         <div className="flex items-center gap-3 font-mono text-xs">
+          <div className={`px-3 py-1.5 rounded-xl border flex items-center gap-2 font-bold ${
+            isPlayerTurn
+              ? 'bg-white text-black border-white shadow-mono-bright'
+              : 'bg-zinc-900 text-zinc-400 border-zinc-800 animate-pulse'
+          }`}>
+            <span className="w-2 h-2 rounded-full bg-current" />
+            <span>{isPlayerTurn ? 'YOUR TURN (PLAYER A)' : 'OPPONENT TURN (AI THINKING...)'}</span>
+          </div>
+
           <button
             onClick={onResetMatch}
             className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-white font-bold flex items-center gap-1.5 transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>New Match / Reset</span>
+            <span>New Match</span>
           </button>
-
-          <div className="flex items-center gap-1.5 p-1 bg-zinc-950 border border-zinc-800 rounded-xl">
-            <button
-              onClick={() => setTargetMatchTargetId(match.matchId)}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                targetMatchTargetId === match.matchId
-                  ? 'bg-white text-black shadow-mono-glow'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              Match #{match.matchId} (Authorized)
-            </button>
-            <button
-              onClick={() => setTargetMatchTargetId(match.matchId + 1)}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
-                targetMatchTargetId === match.matchId + 1
-                  ? 'bg-red-950/80 text-red-400 border border-red-800'
-                  : 'text-zinc-500 hover:text-red-400'
-              }`}
-            >
-              <AlertOctagon className="w-3 h-3" />
-              <span>Match #{match.matchId + 1} (Unauthorized)</span>
-            </button>
-          </div>
         </div>
       </div>
 
@@ -113,10 +102,17 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
         {/* Player A */}
         <motion.div
           animate={{ scale: damageEffect?.target === 'A' ? [1, 1.03, 1] : 1 }}
-          className={`glass-card-mono p-5 rounded-2xl border transition-all ${
+          className={`glass-card-mono p-5 rounded-2xl border transition-all relative ${
             damageEffect?.target === 'A' ? 'border-white shadow-mono-bright' : 'border-zinc-800'
           }`}
         >
+          {isPlayerAShielded && (
+            <div className="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full bg-zinc-800 border border-zinc-600 text-[10px] font-mono text-white flex items-center gap-1 font-bold shadow-mono-glow">
+              <ShieldCheck className="w-3 h-3 text-white" />
+              <span>DEFENSE SHIELD (+50% REDUCTION)</span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg bg-zinc-900 border border-zinc-700 flex items-center justify-center text-white font-bold font-mono text-xs">
@@ -249,17 +245,17 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
           {isExecuting && (
             <span className="text-xs font-mono text-white animate-pulse flex items-center gap-1.5 font-bold">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Broadcasting UserOperation...</span>
+              <span>Validating & Broadcasting UserOp...</span>
             </span>
           )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <motion.button
-            whileHover={{ scale: canExecute ? 1.03 : 1, translateY: -2 }}
-            whileTap={{ scale: canExecute ? 0.97 : 1 }}
+            whileHover={{ scale: canExecute && match.playerAEnergy >= 2 ? 1.03 : 1, translateY: -2 }}
+            whileTap={{ scale: canExecute && match.playerAEnergy >= 2 ? 0.97 : 1 }}
             onClick={() => handleMove(0)}
-            disabled={!canExecute}
+            disabled={!canExecute || match.playerAEnergy < 2}
             className="glass-card-mono p-4 rounded-xl flex flex-col items-center justify-center gap-2 group disabled:opacity-40 disabled:cursor-not-allowed transition-all"
           >
             <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-white group-hover:bg-white group-hover:text-black transition-colors">
@@ -267,7 +263,7 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </div>
             <div className="text-center font-mono">
               <div className="text-sm font-bold text-white">Attack</div>
-              <div className="text-[11px] text-zinc-400 font-semibold">15 Damage</div>
+              <div className="text-[11px] text-zinc-400 font-semibold">15 Damage (2 Energy)</div>
             </div>
           </motion.button>
 
@@ -283,15 +279,15 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </div>
             <div className="text-center font-mono">
               <div className="text-sm font-bold text-white">Defend</div>
-              <div className="text-[11px] text-zinc-400 font-semibold">+10 HP / +2 Energy</div>
+              <div className="text-[11px] text-zinc-400 font-semibold">+10 HP / +3 Energy (0 Cost)</div>
             </div>
           </motion.button>
 
           <motion.button
-            whileHover={{ scale: canExecute && match.playerAEnergy >= 3 ? 1.03 : 1, translateY: -2 }}
-            whileTap={{ scale: canExecute && match.playerAEnergy >= 3 ? 0.97 : 1 }}
+            whileHover={{ scale: canExecute && match.playerAEnergy >= 4 ? 1.03 : 1, translateY: -2 }}
+            whileTap={{ scale: canExecute && match.playerAEnergy >= 4 ? 0.97 : 1 }}
             onClick={() => handleMove(2)}
-            disabled={!canExecute || match.playerAEnergy < 3}
+            disabled={!canExecute || match.playerAEnergy < 4}
             className="glass-card-mono p-4 rounded-xl flex flex-col items-center justify-center gap-2 group disabled:opacity-40 disabled:cursor-not-allowed transition-all"
           >
             <div className="w-10 h-10 rounded-full bg-zinc-900 border border-zinc-700 flex items-center justify-center text-white group-hover:bg-white group-hover:text-black transition-colors">
@@ -299,7 +295,7 @@ export const TacticalArena: React.FC<TacticalArenaProps> = ({
             </div>
             <div className="text-center font-mono">
               <div className="text-sm font-bold text-white">Special Move</div>
-              <div className="text-[11px] text-zinc-400 font-semibold">30 Damage (3 Energy)</div>
+              <div className="text-[11px] text-zinc-400 font-semibold">35 Damage (4 Energy)</div>
             </div>
           </motion.button>
         </div>

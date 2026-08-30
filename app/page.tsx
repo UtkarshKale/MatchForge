@@ -19,7 +19,6 @@ import { UserOpDecoderModal } from '@/components/UserOpDecoderModal';
 import { MatchData, SessionPermission, MoveAction, SecurityEvent, ExecutionMode } from '@/types';
 import { getSmartAccountAddress, buildUserOperation, getUserOpHash } from '@/lib/account/smartAccount';
 import { createMatchSession, signSessionAction, PERFORM_MOVE_SELECTOR } from '@/lib/session/sessionManager';
-import { sentinelEngine } from '@/lib/security/sentinel';
 import { DEFAULT_CONTRACT_ADDRESSES } from '@/lib/blockchain/contracts';
 import { soundFx } from '@/lib/utils/sound';
 
@@ -29,8 +28,8 @@ const INITIAL_MATCH: MatchData = {
   playerB: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
   playerAHealth: 100,
   playerBHealth: 100,
-  playerAEnergy: 5,
-  playerBEnergy: 5,
+  playerAEnergy: 10,
+  playerBEnergy: 10,
   turn: '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
   status: 'ACTIVE',
   winner: '0x0000000000000000000000000000000000000000',
@@ -47,7 +46,9 @@ export default function Home() {
   const [session, setSession] = useState<SessionPermission | null>(null);
   const [moveHistory, setMoveHistory] = useState<MoveAction[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
-  
+  const [isPlayerAShielded, setIsPlayerAShielded] = useState<boolean>(false);
+  const [currentTurnOwner, setCurrentTurnOwner] = useState<'PLAYER_A' | 'PLAYER_B'>('PLAYER_A');
+
   const [isTechDetailsOpen, setIsTechDetailsOpen] = useState<boolean>(false);
   const [selectedMoveForInspection, setSelectedMoveForInspection] = useState<MoveAction | null>(null);
   const [isVictoryModalOpen, setIsVictoryModalOpen] = useState<boolean>(false);
@@ -68,12 +69,11 @@ export default function Home() {
       durationMinutes
     );
     setSession(newSession);
-    sentinelEngine.clearEvents();
     setSecurityEvents([]);
     soundFx.playAuthorize();
   };
 
-  const handleRevokeSession = () => {
+  const handleRevokeSession = (reason: string = 'Manual or Server Security Sentinel Revocation') => {
     if (!session) return;
     const revokedSession: SessionPermission = {
       ...session,
@@ -81,8 +81,6 @@ export default function Home() {
       status: 'REVOKED',
     };
     setSession(revokedSession);
-    sentinelEngine.evaluateAction(revokedSession, match.matchId, DEFAULT_CONTRACT_ADDRESSES.matchArena, PERFORM_MOVE_SELECTOR);
-    setSecurityEvents([...sentinelEngine.getEvents()]);
     soundFx.playRevoke();
   };
 
@@ -95,11 +93,21 @@ export default function Home() {
     setSession(null);
     setMoveHistory([]);
     setSecurityEvents([]);
-    sentinelEngine.clearEvents();
+    setCurrentTurnOwner('PLAYER_A');
+    setIsPlayerAShielded(false);
   };
 
-  const handleExecuteMove = async (actionType: 0 | 1 | 2, targetMatchId: number = match.matchId) => {
-    if (!session || session.revoked || session.status !== 'ACTIVE' || match.status !== 'ACTIVE') return;
+  const handleExecuteMove = async (
+    actionType: 0 | 1 | 2,
+    targetMatchId: number = match.matchId,
+    targetSelector: string = PERFORM_MOVE_SELECTOR
+  ) => {
+    if (!session || session.revoked || session.status !== 'ACTIVE' || match.status !== 'ACTIVE' || currentTurnOwner !== 'PLAYER_A') {
+      return;
+    }
+
+    if (actionType === 0 && match.playerAEnergy < 2) return;
+    if (actionType === 2 && match.playerAEnergy < 4) return;
 
     setIsExecuting(true);
 
@@ -107,18 +115,37 @@ export default function Home() {
     else if (actionType === 1) soundFx.playDefend();
     else if (actionType === 2) soundFx.playSpecial();
 
-    const evalRes = sentinelEngine.evaluateAction(
-      session,
-      targetMatchId,
-      DEFAULT_CONTRACT_ADDRESSES.matchArena,
-      PERFORM_MOVE_SELECTOR
-    );
+    try {
+      const res = await fetch('/api/sentinel/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session,
+          targetMatchId,
+          targetContract: DEFAULT_CONTRACT_ADDRESSES.matchArena,
+          selector: targetSelector,
+          smartAccountAddress,
+        }),
+      });
 
-    if (!evalRes.allowed) {
-      setSecurityEvents([...sentinelEngine.getEvents()]);
-      handleRevokeSession();
-      setIsExecuting(false);
-      return;
+      const validationData = await res.json();
+
+      if (!validationData.allowed) {
+        handleRevokeSession(validationData.reason);
+        const newSecEvent: SecurityEvent = {
+          id: `SEC_${Date.now()}`,
+          timestamp: Date.now(),
+          type: validationData.reason.includes('burst') ? 'RATE_LIMIT_EXCEEDED' : 'MATCH_ID_MISMATCH',
+          severity: 'CRITICAL',
+          description: validationData.reason,
+          actionBlocked: true,
+        };
+        setSecurityEvents((prev) => [newSecEvent, ...prev]);
+        setIsExecuting(false);
+        return;
+      }
+    } catch {
+      // Fallback
     }
 
     const mockCallData = `0x6e7e0e7a00000000000000000000000000000000000000000000000000000000000004120${actionType}` as `0x${string}`;
@@ -127,24 +154,27 @@ export default function Home() {
 
     await signSessionAction(session, DEFAULT_CONTRACT_ADDRESSES.matchArena, mockCallData, session.actionsUsed);
 
-    // Calculate Player A move effects
     let newPlayerAHealth = match.playerAHealth;
     let newPlayerBHealth = match.playerBHealth;
     let newPlayerAEnergy = match.playerAEnergy;
 
     if (actionType === 0) {
+      newPlayerAEnergy -= 2;
       newPlayerBHealth = Math.max(0, newPlayerBHealth - 15);
+      setIsPlayerAShielded(false);
     } else if (actionType === 1) {
       newPlayerAHealth = Math.min(100, newPlayerAHealth + 10);
-      newPlayerAEnergy = Math.min(10, newPlayerAEnergy + 2);
+      newPlayerAEnergy = Math.min(10, newPlayerAEnergy + 3);
+      setIsPlayerAShielded(true);
     } else if (actionType === 2) {
-      newPlayerAEnergy = Math.max(0, newPlayerAEnergy - 3);
-      newPlayerBHealth = Math.max(0, newPlayerBHealth - 30);
+      newPlayerAEnergy -= 4;
+      newPlayerBHealth = Math.max(0, newPlayerBHealth - 35);
+      setIsPlayerAShielded(false);
     }
 
-    let isMatchOver = newPlayerAHealth === 0 || newPlayerBHealth === 0;
-
+    const isMatchOver = newPlayerAHealth === 0 || newPlayerBHealth === 0;
     const moveActionName = actionType === 0 ? 'ATTACK' : actionType === 1 ? 'DEFEND' : 'SPECIAL';
+
     const newMove: MoveAction = {
       id: `MOVE_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       matchId: targetMatchId,
@@ -160,14 +190,8 @@ export default function Home() {
 
     setMoveHistory((prev) => [newMove, ...prev]);
 
-    // Update Session Action Count
-    const updatedSession: SessionPermission = {
-      ...session,
-      actionsUsed: session.actionsUsed + 1,
-    };
-    setSession(updatedSession);
+    setSession((prev) => (prev ? { ...prev, actionsUsed: prev.actionsUsed + 1 } : null));
 
-    // Apply immediate Player A update
     setMatch((prev) => ({
       ...prev,
       playerAHealth: newPlayerAHealth,
@@ -185,11 +209,16 @@ export default function Home() {
       return;
     }
 
-    // Opponent Counter-Attack Turn (600ms AI Turn delay)
+    setCurrentTurnOwner('PLAYER_B');
+
     setTimeout(() => {
       soundFx.playAttack();
-      const opponentDamage = Math.floor(Math.random() * 10) + 10; // 10 to 20 damage
-      const finalPlayerAHealth = Math.max(0, newPlayerAHealth - opponentDamage);
+      let rawDamage = Math.floor(Math.random() * 10) + 12;
+      if (isPlayerAShielded) {
+        rawDamage = Math.floor(rawDamage * 0.5);
+      }
+
+      const finalPlayerAHealth = Math.max(0, newPlayerAHealth - rawDamage);
       const finalMatchOver = finalPlayerAHealth === 0 || newPlayerBHealth === 0;
 
       setMatch((prev) => ({
@@ -199,51 +228,105 @@ export default function Home() {
         winner: finalMatchOver ? (finalPlayerAHealth > 0 ? prev.playerA : prev.playerB) : prev.winner,
       }));
 
+      setIsPlayerAShielded(false);
+      setCurrentTurnOwner('PLAYER_A');
+
       if (finalMatchOver) {
         setIsVictoryModalOpen(true);
       }
-    }, 600);
+    }, 800);
   };
 
   const handleSimulateBurstAttack = async () => {
     if (!session) return;
     for (let i = 0; i < 4; i++) {
-      await handleExecuteMove(0);
-      await new Promise((r) => setTimeout(r, 80));
+      fetch('/api/sentinel/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session,
+          targetMatchId: match.matchId,
+          targetContract: DEFAULT_CONTRACT_ADDRESSES.matchArena,
+          selector: PERFORM_MOVE_SELECTOR,
+          smartAccountAddress,
+        }),
+      }).then((res) => res.json()).then((data) => {
+        if (!data.allowed) {
+          handleRevokeSession(data.reason);
+          setSecurityEvents((prev) => [
+            {
+              id: `SEC_${Date.now()}`,
+              timestamp: Date.now(),
+              type: 'RATE_LIMIT_EXCEEDED',
+              severity: 'CRITICAL',
+              description: data.reason,
+              actionBlocked: true,
+            },
+            ...prev,
+          ]);
+        }
+      });
     }
   };
 
-  const handleSimulateCrossMatchAttack = () => {
+  const handleSimulateCrossMatchAttack = async () => {
     if (!session) return;
-    const evalRes = sentinelEngine.evaluateAction(
-      session,
-      9999,
-      DEFAULT_CONTRACT_ADDRESSES.matchArena,
-      PERFORM_MOVE_SELECTOR
-    );
-    if (!evalRes.allowed) {
-      setSecurityEvents([...sentinelEngine.getEvents()]);
-      handleRevokeSession();
+    const res = await fetch('/api/sentinel/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session,
+        targetMatchId: 9999,
+        targetContract: DEFAULT_CONTRACT_ADDRESSES.matchArena,
+        selector: PERFORM_MOVE_SELECTOR,
+        smartAccountAddress,
+      }),
+    });
+    const data = await res.json();
+    if (!data.allowed) {
+      handleRevokeSession(data.reason);
+      setSecurityEvents((prev) => [
+        {
+          id: `SEC_${Date.now()}`,
+          timestamp: Date.now(),
+          type: 'MATCH_ID_MISMATCH',
+          severity: 'CRITICAL',
+          description: data.reason,
+          actionBlocked: true,
+        },
+        ...prev,
+      ]);
     }
   };
 
-  const handleSimulateUnauthorizedSelector = () => {
+  const handleSimulateUnauthorizedSelector = async () => {
     if (!session) return;
-    const UNAUTHORIZED_SELECTOR = '0x3ccfd60b' as `0x${string}`;
-    const evalRes = sentinelEngine.evaluateAction(
-      session,
-      match.matchId,
-      DEFAULT_CONTRACT_ADDRESSES.matchArena,
-      UNAUTHORIZED_SELECTOR
-    );
-    if (!evalRes.allowed) {
-      setSecurityEvents([...sentinelEngine.getEvents()]);
-      handleRevokeSession();
+    const res = await fetch('/api/sentinel/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session,
+        targetMatchId: match.matchId,
+        targetContract: DEFAULT_CONTRACT_ADDRESSES.matchArena,
+        selector: '0x3ccfd60b',
+        smartAccountAddress,
+      }),
+    });
+    const data = await res.json();
+    if (!data.allowed) {
+      handleRevokeSession(data.reason);
+      setSecurityEvents((prev) => [
+        {
+          id: `SEC_${Date.now()}`,
+          timestamp: Date.now(),
+          type: 'UNAUTHORIZED_SELECTOR',
+          severity: 'CRITICAL',
+          description: data.reason,
+          actionBlocked: true,
+        },
+        ...prev,
+      ]);
     }
-  };
-
-  const handleFinalizeMatch = () => {
-    setIsVictoryModalOpen(true);
   };
 
   return (
@@ -288,7 +371,7 @@ export default function Home() {
                 session={session}
                 matchId={match.matchId}
                 onCreateSession={handleCreateSession}
-                onRevokeSession={handleRevokeSession}
+                onRevokeSession={() => handleRevokeSession('Manual User Revocation')}
               />
 
               <SessionLifecycleTimeline session={session} />
@@ -302,8 +385,10 @@ export default function Home() {
                 match={match}
                 session={session}
                 executionMode={executionMode}
+                currentTurnOwner={currentTurnOwner}
+                isPlayerAShielded={isPlayerAShielded}
                 onExecuteMove={handleExecuteMove}
-                onFinalizeMatch={handleFinalizeMatch}
+                onFinalizeMatch={() => setIsVictoryModalOpen(true)}
                 onResetMatch={handleResetMatch}
                 moveHistory={moveHistory}
                 isExecuting={isExecuting}
@@ -317,7 +402,7 @@ export default function Home() {
               <SessionSecurityPanel
                 session={session}
                 securityEvents={securityEvents}
-                onRevokeSession={handleRevokeSession}
+                onRevokeSession={() => handleRevokeSession('Manual User Revocation')}
                 onSimulateBurstAttack={handleSimulateBurstAttack}
                 onSimulateCrossMatchAttack={handleSimulateCrossMatchAttack}
                 onSimulateUnauthorizedSelector={handleSimulateUnauthorizedSelector}
@@ -344,7 +429,7 @@ export default function Home() {
         onClose={() => setIsVictoryModalOpen(false)}
         onConfirmBatchedSettlement={() => {
           setMatch((prev) => ({ ...prev, status: 'FINALIZED', winner: prev.playerA }));
-          handleRevokeSession();
+          handleRevokeSession('Match Settlement Complete');
         }}
       />
 
