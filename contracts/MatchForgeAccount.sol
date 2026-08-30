@@ -5,10 +5,12 @@ pragma solidity ^0.8.24;
  * @title MatchForgeAccount
  * @dev ERC-4337 Smart Account with native Match-Scoped Session Key Policy Enforcement.
  * Enables offloading high-frequency match actions to temporary session keys with strict limits.
+ * Supports authorized Security Sentinel for server-side emergency revocations.
  */
 contract MatchForgeAccount {
     address public owner;
     address public entryPoint;
+    address public securitySentinel;
 
     struct SessionPolicy {
         address sessionKey;
@@ -40,6 +42,7 @@ contract MatchForgeAccount {
     event SessionRevoked(bytes32 indexed sessionId, address indexed sessionKey, string reason);
     event Executed(address indexed target, uint256 value, bytes data);
     event BatchExecuted(uint256 count);
+    event SecuritySentinelUpdated(address indexed newSentinel);
 
     modifier onlyOwner() {
         require(msg.sender == owner, "Only account owner");
@@ -51,10 +54,26 @@ contract MatchForgeAccount {
         _;
     }
 
+    modifier canRevoke() {
+        require(
+            msg.sender == owner || msg.sender == entryPoint || msg.sender == securitySentinel,
+            "Not authorized to revoke"
+        );
+        _;
+    }
+
     constructor(address _owner, address _entryPoint) {
         require(_owner != address(0), "Invalid owner");
         owner = _owner;
         entryPoint = _entryPoint;
+    }
+
+    /**
+     * @notice Set or update authorized server-side Security Sentinel address
+     */
+    function setSecuritySentinel(address _sentinel) external onlyOwnerOrEntryPoint {
+        securitySentinel = _sentinel;
+        emit SecuritySentinelUpdated(_sentinel);
     }
 
     /**
@@ -91,15 +110,16 @@ contract MatchForgeAccount {
     }
 
     /**
-     * @notice Revoke an active session key immediately
+     * @notice Revoke an active session key immediately.
+     * Can be called by Owner, EntryPoint, or Authorized Server Security Sentinel.
      */
-    function revokeSession(bytes32 sessionId) public onlyOwnerOrEntryPoint {
+    function revokeSession(bytes32 sessionId) public canRevoke {
         require(sessions[sessionId].exists, "Session does not exist");
         require(!sessions[sessionId].revoked, "Session already revoked");
 
         sessions[sessionId].revoked = true;
 
-        emit SessionRevoked(sessionId, sessions[sessionId].sessionKey, "Manual or Security Sentinel Revocation");
+        emit SessionRevoked(sessionId, sessions[sessionId].sessionKey, "Manual or Server Security Sentinel Revocation");
     }
 
     /**
@@ -113,7 +133,7 @@ contract MatchForgeAccount {
     }
 
     /**
-     * @notice Execute a batch of transactions in a single UserOp
+     * @notice Execute a batch of transactions in a single UserOp (Batched Settlement)
      */
     function executeBatch(address[] calldata dest, bytes[] calldata func) external onlyOwnerOrEntryPoint {
         require(dest.length == func.length, "Array length mismatch");

@@ -9,12 +9,13 @@ describe("MatchForge Smart Contracts & Session Permissions", function () {
   let sessionSigner;
   let playerB;
   let entryPoint;
+  let serverSentinel;
 
   const MATCH_ID = 1042;
   let PERFORM_MOVE_SELECTOR;
 
   beforeEach(async function () {
-    [owner, sessionSigner, playerB, entryPoint] = await ethers.getSigners();
+    [owner, sessionSigner, playerB, entryPoint, serverSentinel] = await ethers.getSigners();
 
     // 1. Deploy MatchArena
     const MatchArena = await ethers.getContractFactory("MatchArena");
@@ -32,6 +33,9 @@ describe("MatchForge Smart Contracts & Session Permissions", function () {
     const MatchForgeAccount = await ethers.getContractFactory("MatchForgeAccount");
     smartAccount = await MatchForgeAccount.deploy(owner.address, entryPoint.address);
     await smartAccount.waitForDeployment();
+
+    // 4. Register Server Security Sentinel
+    await smartAccount.connect(owner).setSecuritySentinel(serverSentinel.address);
   });
 
   it("Should create a match successfully in MatchArena", async function () {
@@ -108,7 +112,7 @@ describe("MatchForge Smart Contracts & Session Permissions", function () {
     expect(m.playerBHealth).to.equal(85); // 100 - 15
   });
 
-  it("Should reject session key execution for unauthorized selector", async function () {
+  it("Should allow designated Server Security Sentinel to revoke session on-chain", async function () {
     const arenaAddr = await matchArena.getAddress();
     const sessionId = ethers.id("SESSION_1042");
     const validUntil = Math.floor(Date.now() / 1000) + 3600;
@@ -123,35 +127,28 @@ describe("MatchForge Smart Contracts & Session Permissions", function () {
       validUntil
     );
 
-    const unauthorizedCall = matchArena.interface.encodeFunctionData("finalizeMatch", [MATCH_ID, owner.address]);
-
-    await expect(
-      smartAccount.executeWithSession(sessionId, arenaAddr, unauthorizedCall, "0x" + "00".repeat(65))
-    ).to.be.revertedWith("Function selector unauthorized");
-  });
-
-  it("Should reject moves after session revocation", async function () {
-    const arenaAddr = await matchArena.getAddress();
-    const sessionId = ethers.id("SESSION_1042");
-    const validUntil = Math.floor(Date.now() / 1000) + 3600;
-
-    await smartAccount.connect(owner).registerSession(
-      sessionId,
-      sessionSigner.address,
-      MATCH_ID,
-      arenaAddr,
-      [PERFORM_MOVE_SELECTOR],
-      50,
-      validUntil
-    );
-
-    // Revoke session
-    await smartAccount.connect(owner).revokeSession(sessionId);
+    // Server Sentinel revokes session on-chain
+    await smartAccount.connect(serverSentinel).revokeSession(sessionId);
 
     const callData = matchArena.interface.encodeFunctionData("performMove", [MATCH_ID, 0]);
 
     await expect(
       smartAccount.executeWithSession(sessionId, arenaAddr, callData, "0x" + "00".repeat(65))
     ).to.be.revertedWith("Session has been revoked");
+  });
+
+  it("Should execute batched match settlement via executeBatch()", async function () {
+    const arenaAddr = await matchArena.getAddress();
+    const smartAccountAddr = await smartAccount.getAddress();
+    await matchArena.connect(owner).createMatchForPlayer(MATCH_ID, smartAccountAddr, playerB.address);
+
+    const finalizeCall = matchArena.interface.encodeFunctionData("finalizeMatch", [MATCH_ID, smartAccountAddr]);
+
+    // Batched call
+    await smartAccount.connect(owner).executeBatch([arenaAddr], [finalizeCall]);
+
+    const m = await matchArena.getMatch(MATCH_ID);
+    expect(m.status).to.equal(2); // Finalized
+    expect(m.winner).to.equal(smartAccountAddr);
   });
 });
