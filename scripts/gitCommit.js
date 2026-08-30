@@ -57,7 +57,7 @@ async function main() {
       name: 'MatchForge Engineer',
       email: 'engineer@matchforge.eth',
     },
-    message: 'feat: MatchForge competitive on-chain gaming infrastructure powered by ERC-4337 Smart Accounts and Session Keys',
+    message: 'Final commit and submission',
   });
 
   console.log('✓ Successfully created git commit:', sha);
