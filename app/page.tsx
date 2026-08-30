@@ -12,6 +12,7 @@ import { PaymasterGauge } from '@/components/PaymasterGauge';
 import { SessionLifecycleTimeline } from '@/components/SessionLifecycleTimeline';
 import { CombatReplayTheater } from '@/components/CombatReplayTheater';
 import { VictorySettlementModal } from '@/components/VictorySettlementModal';
+import { RevocationExplanationModal } from '@/components/RevocationExplanationModal';
 import { TacticalArena } from '@/components/TacticalArena';
 import { SessionSecurityPanel } from '@/components/SessionSecurityPanel';
 import { TechnicalDetailsModal } from '@/components/TechnicalDetailsModal';
@@ -52,6 +53,10 @@ export default function Home() {
   const [isTechDetailsOpen, setIsTechDetailsOpen] = useState<boolean>(false);
   const [selectedMoveForInspection, setSelectedMoveForInspection] = useState<MoveAction | null>(null);
   const [isVictoryModalOpen, setIsVictoryModalOpen] = useState<boolean>(false);
+  const [revocationModalState, setRevocationModalState] = useState<{ isOpen: boolean; reason: string; txHash?: string }>({
+    isOpen: false,
+    reason: '',
+  });
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
 
   useEffect(() => {
@@ -70,10 +75,18 @@ export default function Home() {
     );
     setSession(newSession);
     setSecurityEvents([]);
+
+    // Reset server velocity tracker for clean gameplay
+    fetch('/api/sentinel/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'RESET', session: newSession }),
+    });
+
     soundFx.playAuthorize();
   };
 
-  const handleRevokeSession = (reason: string = 'Manual or Server Security Sentinel Revocation') => {
+  const handleRevokeSession = (reason: string = 'Manual or Server Security Sentinel Revocation', txHash?: string) => {
     if (!session) return;
     const revokedSession: SessionPermission = {
       ...session,
@@ -81,6 +94,7 @@ export default function Home() {
       status: 'REVOKED',
     };
     setSession(revokedSession);
+    setRevocationModalState({ isOpen: true, reason, txHash });
     soundFx.playRevoke();
   };
 
@@ -131,7 +145,7 @@ export default function Home() {
       const validationData = await res.json();
 
       if (!validationData.allowed) {
-        handleRevokeSession(validationData.reason);
+        handleRevokeSession(validationData.reason, validationData.txHash);
         const newSecEvent: SecurityEvent = {
           id: `SEC_${Date.now()}`,
           timestamp: Date.now(),
@@ -239,33 +253,32 @@ export default function Home() {
 
   const handleSimulateBurstAttack = async () => {
     if (!session) return;
-    for (let i = 0; i < 4; i++) {
-      fetch('/api/sentinel/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          session,
-          targetMatchId: match.matchId,
-          targetContract: DEFAULT_CONTRACT_ADDRESSES.matchArena,
-          selector: PERFORM_MOVE_SELECTOR,
-          smartAccountAddress,
-        }),
-      }).then((res) => res.json()).then((data) => {
-        if (!data.allowed) {
-          handleRevokeSession(data.reason);
-          setSecurityEvents((prev) => [
-            {
-              id: `SEC_${Date.now()}`,
-              timestamp: Date.now(),
-              type: 'RATE_LIMIT_EXCEEDED',
-              severity: 'CRITICAL',
-              description: data.reason,
-              actionBlocked: true,
-            },
-            ...prev,
-          ]);
-        }
-      });
+    const res = await fetch('/api/sentinel/validate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session,
+        targetMatchId: match.matchId,
+        targetContract: DEFAULT_CONTRACT_ADDRESSES.matchArena,
+        selector: PERFORM_MOVE_SELECTOR,
+        smartAccountAddress,
+        forceBurst: true,
+      }),
+    });
+    const data = await res.json();
+    if (!data.allowed) {
+      handleRevokeSession(data.reason, data.txHash);
+      setSecurityEvents((prev) => [
+        {
+          id: `SEC_${Date.now()}`,
+          timestamp: Date.now(),
+          type: 'RATE_LIMIT_EXCEEDED',
+          severity: 'CRITICAL',
+          description: data.reason,
+          actionBlocked: true,
+        },
+        ...prev,
+      ]);
     }
   };
 
@@ -284,7 +297,7 @@ export default function Home() {
     });
     const data = await res.json();
     if (!data.allowed) {
-      handleRevokeSession(data.reason);
+      handleRevokeSession(data.reason, data.txHash);
       setSecurityEvents((prev) => [
         {
           id: `SEC_${Date.now()}`,
@@ -314,7 +327,7 @@ export default function Home() {
     });
     const data = await res.json();
     if (!data.allowed) {
-      handleRevokeSession(data.reason);
+      handleRevokeSession(data.reason, data.txHash);
       setSecurityEvents((prev) => [
         {
           id: `SEC_${Date.now()}`,
@@ -421,6 +434,13 @@ export default function Home() {
         move={selectedMoveForInspection}
         isOpen={!!selectedMoveForInspection}
         onClose={() => setSelectedMoveForInspection(null)}
+      />
+
+      <RevocationExplanationModal
+        isOpen={revocationModalState.isOpen}
+        reason={revocationModalState.reason}
+        txHash={revocationModalState.txHash}
+        onClose={() => setRevocationModalState({ isOpen: false, reason: '' })}
       />
 
       <VictorySettlementModal
