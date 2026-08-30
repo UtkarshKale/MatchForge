@@ -86,8 +86,20 @@ export default function Home() {
     soundFx.playRevoke();
   };
 
-  const handleExecuteMove = async (actionType: 0 | 1 | 2, targetMatchId: number = 1042) => {
-    if (!session || session.revoked || session.status !== 'ACTIVE') return;
+  const handleResetMatch = () => {
+    const nextMatchId = match.matchId + 1;
+    setMatch({
+      ...INITIAL_MATCH,
+      matchId: nextMatchId,
+    });
+    setSession(null);
+    setMoveHistory([]);
+    setSecurityEvents([]);
+    sentinelEngine.clearEvents();
+  };
+
+  const handleExecuteMove = async (actionType: 0 | 1 | 2, targetMatchId: number = match.matchId) => {
+    if (!session || session.revoked || session.status !== 'ACTIVE' || match.status !== 'ACTIVE') return;
 
     setIsExecuting(true);
 
@@ -115,6 +127,7 @@ export default function Home() {
 
     await signSessionAction(session, DEFAULT_CONTRACT_ADDRESSES.matchArena, mockCallData, session.actionsUsed);
 
+    // Calculate Player A move effects
     let newPlayerAHealth = match.playerAHealth;
     let newPlayerBHealth = match.playerBHealth;
     let newPlayerAEnergy = match.playerAEnergy;
@@ -129,27 +142,7 @@ export default function Home() {
       newPlayerBHealth = Math.max(0, newPlayerBHealth - 30);
     }
 
-    const isMatchOver = newPlayerAHealth === 0 || newPlayerBHealth === 0;
-
-    setMatch((prev) => ({
-      ...prev,
-      playerAHealth: newPlayerAHealth,
-      playerBHealth: newPlayerBHealth,
-      playerAEnergy: newPlayerAEnergy,
-      moveCount: prev.moveCount + 1,
-      status: isMatchOver ? 'FINALIZED' : 'ACTIVE',
-      winner: isMatchOver ? (newPlayerAHealth > 0 ? prev.playerA : prev.playerB) : prev.winner,
-    }));
-
-    if (isMatchOver) {
-      setIsVictoryModalOpen(true);
-    }
-
-    const updatedSession: SessionPermission = {
-      ...session,
-      actionsUsed: session.actionsUsed + 1,
-    };
-    setSession(updatedSession);
+    let isMatchOver = newPlayerAHealth === 0 || newPlayerBHealth === 0;
 
     const moveActionName = actionType === 0 ? 'ATTACK' : actionType === 1 ? 'DEFEND' : 'SPECIAL';
     const newMove: MoveAction = {
@@ -166,7 +159,50 @@ export default function Home() {
     };
 
     setMoveHistory((prev) => [newMove, ...prev]);
+
+    // Update Session Action Count
+    const updatedSession: SessionPermission = {
+      ...session,
+      actionsUsed: session.actionsUsed + 1,
+    };
+    setSession(updatedSession);
+
+    // Apply immediate Player A update
+    setMatch((prev) => ({
+      ...prev,
+      playerAHealth: newPlayerAHealth,
+      playerBHealth: newPlayerBHealth,
+      playerAEnergy: newPlayerAEnergy,
+      moveCount: prev.moveCount + 1,
+      status: isMatchOver ? 'FINALIZED' : 'ACTIVE',
+      winner: isMatchOver ? (newPlayerAHealth > 0 ? prev.playerA : prev.playerB) : prev.winner,
+    }));
+
     setIsExecuting(false);
+
+    if (isMatchOver) {
+      setIsVictoryModalOpen(true);
+      return;
+    }
+
+    // Opponent Counter-Attack Turn (600ms AI Turn delay)
+    setTimeout(() => {
+      soundFx.playAttack();
+      const opponentDamage = Math.floor(Math.random() * 10) + 10; // 10 to 20 damage
+      const finalPlayerAHealth = Math.max(0, newPlayerAHealth - opponentDamage);
+      const finalMatchOver = finalPlayerAHealth === 0 || newPlayerBHealth === 0;
+
+      setMatch((prev) => ({
+        ...prev,
+        playerAHealth: finalPlayerAHealth,
+        status: finalMatchOver ? 'FINALIZED' : 'ACTIVE',
+        winner: finalMatchOver ? (finalPlayerAHealth > 0 ? prev.playerA : prev.playerB) : prev.winner,
+      }));
+
+      if (finalMatchOver) {
+        setIsVictoryModalOpen(true);
+      }
+    }, 600);
   };
 
   const handleSimulateBurstAttack = async () => {
@@ -268,6 +304,7 @@ export default function Home() {
                 executionMode={executionMode}
                 onExecuteMove={handleExecuteMove}
                 onFinalizeMatch={handleFinalizeMatch}
+                onResetMatch={handleResetMatch}
                 moveHistory={moveHistory}
                 isExecuting={isExecuting}
                 onInspectMove={(m) => setSelectedMoveForInspection(m)}
