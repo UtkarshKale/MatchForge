@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Play, Pause, RotateCcw, ShieldCheck, CheckCircle2, Terminal } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { motion } from 'framer-motion';
+import { Play, Pause, RotateCcw, CheckCircle2, ShieldCheck, Terminal, Award } from 'lucide-react';
 import { MoveAction } from '@/types';
+import { soundFx } from '@/lib/utils/sound';
 
 interface CombatReplayTheaterProps {
   moveHistory: MoveAction[];
@@ -16,13 +17,24 @@ export const CombatReplayTheater: React.FC<CombatReplayTheaterProps> = ({ moveHi
   const reversedMoves = [...moveHistory].reverse();
   const currentMove = reversedMoves[currentIndex];
 
-  const handleNext = () => {
-    if (currentIndex < reversedMoves.length - 1) {
-      setCurrentIndex((prev) => prev + 1);
-    } else {
-      setIsPlaying(false);
+  // Auto-play timer loop when isPlaying is active
+  useEffect(() => {
+    let interval: NodeJS.Timeout;
+    if (isPlaying && reversedMoves.length > 0) {
+      interval = setInterval(() => {
+        setCurrentIndex((prev) => {
+          if (prev < reversedMoves.length - 1) {
+            soundFx.playAttack();
+            return prev + 1;
+          } else {
+            setIsPlaying(false);
+            return prev;
+          }
+        });
+      }, 1200);
     }
-  };
+    return () => clearInterval(interval);
+  }, [isPlaying, reversedMoves.length]);
 
   const handleReset = () => {
     setCurrentIndex(0);
@@ -60,17 +72,17 @@ export const CombatReplayTheater: React.FC<CombatReplayTheaterProps> = ({ moveHi
               }
             }}
             disabled={reversedMoves.length === 0}
-            className="btn-monochrome px-3 py-1 text-xs flex items-center gap-1.5 disabled:opacity-40"
+            className="btn-monochrome px-3.5 py-1 text-xs flex items-center gap-1.5 disabled:opacity-40"
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{isPlaying ? 'Pause' : 'Replay'}</span>
+            <span>{isPlaying ? 'Pause' : 'Play Replay'}</span>
           </button>
         </div>
       </div>
 
       {reversedMoves.length === 0 ? (
         <div className="p-4 rounded-xl bg-zinc-950/80 border border-zinc-800 text-xs font-mono text-zinc-500 italic text-center">
-          Execute moves in the Tactical Arena above to record a replay timeline.
+          Play moves in the Tactical Arena above to record a combat replay timeline.
         </div>
       ) : (
         <div className="space-y-3 font-mono text-xs">
@@ -81,13 +93,14 @@ export const CombatReplayTheater: React.FC<CombatReplayTheaterProps> = ({ moveHi
           </div>
 
           <div className="w-full h-2 bg-zinc-950 rounded-full overflow-hidden border border-zinc-800 p-0.5">
-            <div
-              className="h-full bg-white rounded-full transition-all duration-300"
-              style={{ width: `${((currentIndex + 1) / reversedMoves.length) * 100}%` }}
+            <motion.div
+              className="h-full bg-white rounded-full"
+              animate={{ width: `${((currentIndex + 1) / reversedMoves.length) * 100}%` }}
+              transition={{ duration: 0.3 }}
             />
           </div>
 
-          {/* Current Step Analysis Card */}
+          {/* Current Step Security Analysis Card */}
           {currentMove && (
             <motion.div
               key={currentMove.id}
@@ -107,9 +120,9 @@ export const CombatReplayTheater: React.FC<CombatReplayTheaterProps> = ({ moveHi
 
               <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-300">
                 <div><span className="text-zinc-500">UserOp Hash:</span> {currentMove.userOpHash.slice(0, 14)}...</div>
-                <div><span className="text-zinc-500">Security Check:</span> Passed (In-Scope Match #{currentMove.matchId})</div>
-                <div><span className="text-zinc-500">Paymaster Gas:</span> Sponsored ($0.00 User Paid)</div>
-                <div><span className="text-zinc-500">Signer Type:</span> Ephemeral Session Key</div>
+                <div><span className="text-zinc-500">Security Scope Check:</span> Passed (Match #{currentMove.matchId})</div>
+                <div><span className="text-zinc-500">Gas Sponsorship:</span> 100% Paymaster Sponsored</div>
+                <div><span className="text-zinc-500">Signer Authority:</span> Ephemeral Session Key</div>
               </div>
             </motion.div>
           )}
