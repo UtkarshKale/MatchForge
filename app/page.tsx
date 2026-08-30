@@ -6,6 +6,8 @@ import { Navbar } from '@/components/Navbar';
 import { LandingHero } from '@/components/LandingHero';
 import { AccountHub } from '@/components/AccountHub';
 import { SessionConfigurator } from '@/components/SessionConfigurator';
+import { PermissionScopeVisualizer } from '@/components/PermissionScopeVisualizer';
+import { LatencyComparisonSimulator } from '@/components/LatencyComparisonSimulator';
 import { TacticalArena } from '@/components/TacticalArena';
 import { SessionSecurityPanel } from '@/components/SessionSecurityPanel';
 import { TechnicalDetailsModal } from '@/components/TechnicalDetailsModal';
@@ -82,7 +84,6 @@ export default function Home() {
 
     setIsExecuting(true);
 
-    // Play Sound FX per move
     if (actionType === 0) soundFx.playAttack();
     else if (actionType === 1) soundFx.playDefend();
     else if (actionType === 2) soundFx.playSpecial();
@@ -244,6 +245,11 @@ export default function Home() {
                 onRevokeSession={handleRevokeSession}
               />
 
+              <PermissionScopeVisualizer
+                session={session}
+                matchId={match.matchId}
+              />
+
               <TacticalArena
                 match={match}
                 session={session}
@@ -253,6 +259,8 @@ export default function Home() {
                 moveHistory={moveHistory}
                 isExecuting={isExecuting}
               />
+
+              <LatencyComparisonSimulator moveHistory={moveHistory} />
 
               <SessionSecurityPanel
                 session={session}
